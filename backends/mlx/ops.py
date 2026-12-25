@@ -5727,6 +5727,9 @@ def _make_pool_handler(
     is_avg = reduce_node_cls is MeanNode
 
     def handler(P: MLXProgramBuilder, n: Node) -> Slot:
+        if returns_indices and 1 in used_getitem_indices(n):
+            # Only the values are computed; the indices slot is never written.
+            raise ValueError(f"{op_name} indices output (index 1) is not supported")
         args = P.args(n)
         kernel_size, stride, padding = _parse_pool_args(
             args, ndim, op_name, is_avg_pool=is_avg

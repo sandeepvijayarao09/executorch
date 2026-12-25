@@ -159,6 +159,18 @@ class TestMLXPoolingPartitioner(unittest.TestCase):
                 program = _lower(pool, (torch.randn(3, 8, 10),))
                 self.assertEqual(_delegate_count(program), 0)
 
+    def test_max_pool_indices_run_on_the_cpu(self):
+        class MaxPoolWithIndices(nn.Module):
+            def forward(self, x):
+                return torch.nn.functional.max_pool2d(x, 2, return_indices=True)
+
+        model, x = MaxPoolWithIndices(), torch.randn(1, 2, 4, 4)
+        program = _lower(model, (x,))
+        self.assertIn("aten.max_pool2d_with_indices.out", _cpu_ops(program))
+        method = Runtime.get().load_program(program.buffer).load_method("forward")
+        for got, want in zip(method.execute([x]), model(x)):
+            self.assertTrue(torch.equal(got, want))
+
 
 class TestMLXPartitionerConstantInputs(unittest.TestCase):
     class OptionalInput(nn.Module):
