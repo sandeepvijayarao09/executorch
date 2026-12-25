@@ -3692,6 +3692,9 @@ class UpsampleNearest2dTest(OpTestCase):
                 size=(4, 4),
                 suffix="_downsample",
             ),
+            # float64 reads source 1 at output 41, eager reads source 0
+            cls(shape=(1, 1, 2, 2), scale_factor=None, size=(3, 82), suffix="_2_to_82"),
+            cls(shape=(1, 2, 31, 31), scale_factor=(1.3, 1.3), suffix="_scale_1_3"),
         ]
 
     def create_model(self) -> nn.Module:

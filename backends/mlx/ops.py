@@ -3228,14 +3228,20 @@ def _native_group_norm_handler(P: MLXProgramBuilder, n: Node) -> Slot:
 def _nearest_source_indices(in_size: int, out_size: int, scale: Optional[float]):
     """Source index per output position for nearest-neighbour resampling.
 
-    Mirrors aten's compute_scales_value + nearest_neighbor_compute_source_index:
-    the step is ``1 / scale`` when an explicit scale factor was given and
-    ``in_size / out_size`` otherwise, and the index is truncated then clamped to
-    the last input position.
+    Mirrors aten's nearest_idx: the same size and twice the size are exact, and
+    otherwise the step and the product are float32, like the CPU kernel, so an
+    index that float64 puts just below an integer rounds the same way.
     """
-    step = (1.0 / scale) if scale is not None else (in_size / out_size)
-    idx = (torch.arange(out_size, dtype=torch.float64) * step).to(torch.int64)
-    return torch.clamp(idx, max=in_size - 1).to(torch.int32)
+    if out_size == in_size:
+        return torch.arange(out_size, dtype=torch.int32)
+    if out_size == 2 * in_size:
+        return torch.arange(out_size, dtype=torch.int32) // 2
+    if scale is not None and scale > 0:
+        step = torch.tensor(1.0 / scale, dtype=torch.float32)
+    else:
+        step = torch.tensor(in_size, dtype=torch.float32) / out_size
+    idx = torch.floor(torch.arange(out_size, dtype=torch.float32) * step)
+    return torch.clamp(idx.to(torch.int64), max=in_size - 1).to(torch.int32)
 
 
 @REGISTRY.register(
