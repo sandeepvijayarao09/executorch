@@ -4445,6 +4445,29 @@ def _constant_pad_nd_handler(P: MLXProgramBuilder, n: Node) -> Slot:
         right = pad[i * 2 + 1]
         pad_width.extend([left, right])
 
+    # A negative pad crops, which MLX's pad rejects; crop with slices first.
+    for axis in range(ndim):
+        before, after = pad_width[2 * axis], pad_width[2 * axis + 1]
+        crop_before = isinstance(before, int) and before < 0
+        crop_after = isinstance(after, int) and after < 0
+        if not (crop_before or crop_after):
+            continue
+        _, cropped = P.make_tmp_slot()
+        P.emit(
+            SliceNode(
+                x=P.slot_to_tid(x),
+                out=P.slot_to_tid(cropped),
+                axis=IntOrVid.from_literal(axis),
+                start=IntOrVid.from_literal(-before if crop_before else 0),
+                stop=IntOrVid.from_literal(
+                    after if crop_after else torch.iinfo(torch.int64).max
+                ),
+            )
+        )
+        x = cropped
+        pad_width[2 * axis] = 0 if crop_before else before
+        pad_width[2 * axis + 1] = 0 if crop_after else after
+
     out = P.make_or_get_slot(n)
     P.emit(
         PadNode(
