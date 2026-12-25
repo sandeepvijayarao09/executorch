@@ -3349,6 +3349,15 @@ def _upsample_nearest2d_handler(P: MLXProgramBuilder, n: Node) -> Slot:
     return out
 
 
+def _require_integral_arange_args(op_name: str, *values) -> None:
+    # ARangeNode takes ints, and int(0.25) would make a step of 0.
+    for v in values:
+        if isinstance(v, float) and not v.is_integer():
+            raise NotImplementedError(
+                f"{op_name} with a fractional start, end or step is not supported"
+            )
+
+
 @REGISTRY.register(target=[torch.ops.aten.arange.default])
 def _arange_handler(P: MLXProgramBuilder, n: Node) -> Slot:
     """Handle arange with just stop, or (start, stop) or (start, stop, step).
@@ -3369,6 +3378,7 @@ def _arange_handler(P: MLXProgramBuilder, n: Node) -> Slot:
     else:
         start, stop = args[0:2]
     step = args[2] if len(args) > 2 else 1
+    _require_integral_arange_args("aten.arange", start, stop, step)
 
     # arange defaults to int64 when dtype is not specified (like torch.arange)
     dtype = kwargs.get("dtype", torch.int64)
@@ -3406,6 +3416,7 @@ def _arange_start_step_handler(P: MLXProgramBuilder, n: Node) -> Slot:
     start = args[0]
     stop = args[1]
     step = args[2] if len(args) > 2 else 1
+    _require_integral_arange_args("aten.arange.start_step", start, stop, step)
 
     # arange defaults to int64 when dtype is not specified (like torch.arange)
     dtype = kwargs.get("dtype", torch.int64)

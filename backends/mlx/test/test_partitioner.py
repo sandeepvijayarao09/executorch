@@ -1930,5 +1930,35 @@ class TestMLXPartitionerMutatedUserInput(unittest.TestCase):
                 method.execute([inputs[0], torch.tensor([-1]), inputs[2]])
 
 
+
+class TestMLXArange(unittest.TestCase):
+    class Arange(nn.Module):
+        def __init__(self, *args):
+            super().__init__()
+            self.args = args
+
+        def forward(self, x):
+            return x + torch.arange(*self.args, dtype=torch.float32)
+
+    def test_fractional_arguments_run_on_the_cpu(self):
+        for args, size in (((0, 1, 0.25), 4), ((0.5, 4.5), 4), ((2.5,), 3)):
+            with self.subTest(args=args):
+                model = self.Arange(*args)
+                x = torch.zeros(size)
+                program = _lower(model, (x,))
+                self.assertIn("aten.arange.start_out", _cpu_ops(program))
+                method = Runtime.get().load_program(program.buffer).load_method(
+                    "forward"
+                )
+                self.assertTrue(torch.equal(method.execute([x])[0], model(x)))
+
+    def test_whole_float_arguments_stay_on_mlx(self):
+        model = self.Arange(0.0, 8.0, 2.0)
+        x = torch.zeros(4)
+        counts, delegates, err = _run(model, (x,))
+        self.assertEqual(counts.get("ARangeNode", 0), 1)
+        self.assertEqual(err, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
