@@ -2097,12 +2097,16 @@ exec_logsumexp(const LogSumExpNode& n, ExecutionState& st, StreamOrDevice s) {
 
 inline void exec_sum(const SumNode& n, ExecutionState& st, StreamOrDevice s) {
   const auto& x = st.const_tensor_ref(n.x);
+  // MLX sums in the input dtype. Match eager by rounding only the final sum.
+  const bool promote = x.dtype() == float16 || x.dtype() == bfloat16;
+  const auto input = promote ? astype(x, float32, s) : x;
   std::vector<int> axes(n.axes.begin(), n.axes.end());
-  if (axes.empty()) {
-    st.set_tensor(n.out, sum(x, n.keepdims, s));
-  } else {
-    st.set_tensor(n.out, sum(x, axes, n.keepdims, s));
+  auto out = axes.empty() ? sum(input, n.keepdims, s)
+                          : sum(input, axes, n.keepdims, s);
+  if (promote) {
+    out = astype(out, x.dtype(), s);
   }
+  st.set_tensor(n.out, std::move(out));
 }
 
 inline void exec_mean(const MeanNode& n, ExecutionState& st, StreamOrDevice s) {
