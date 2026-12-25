@@ -4898,6 +4898,11 @@ def _var_handler(P: MLXProgramBuilder, n: Node) -> Slot:
     # Get correction/ddof and keepdim from kwargs
     correction = n.kwargs.get("correction", None)
     keepdim = n.kwargs.get("keepdim", False)
+    if isinstance(correction, float) and not correction.is_integer():
+        # MLX's ddof is an int.
+        raise NotImplementedError(
+            "aten.var with a fractional correction is not supported"
+        )
     ddof = int(correction) if correction is not None else 1
 
     out = P.make_or_get_slot(n)
@@ -4924,6 +4929,11 @@ def _std_handler(P: MLXProgramBuilder, n: Node) -> Slot:
 
     correction = n.kwargs.get("correction", None)
     keepdim = n.kwargs.get("keepdim", False)
+    if isinstance(correction, float) and not correction.is_integer():
+        # MLX's ddof is an int.
+        raise NotImplementedError(
+            "aten.std with a fractional correction is not supported"
+        )
     ddof = int(correction) if correction is not None else 1
 
     out = P.make_or_get_slot(n)

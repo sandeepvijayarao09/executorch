@@ -1930,5 +1930,33 @@ class TestMLXPartitionerMutatedUserInput(unittest.TestCase):
                 method.execute([inputs[0], torch.tensor([-1]), inputs[2]])
 
 
+
+class TestMLXFractionalCorrection(unittest.TestCase):
+    def test_fractional_correction_runs_on_the_cpu(self):
+        class VarStd(nn.Module):
+            def __init__(self, correction):
+                super().__init__()
+                self.correction = correction
+
+            def forward(self, x):
+                return (
+                    torch.var(x, dim=-1, correction=self.correction),
+                    torch.std(x, dim=-1, correction=self.correction),
+                )
+
+        x = torch.randn(3, 8)
+        # std decomposes into var once it is declined.
+        for correction, cpu_ops in ((0.5, {"aten.var.correction_out"}), (2, set())):
+            with self.subTest(correction=correction):
+                model = VarStd(correction)
+                program = _lower(model, (x,))
+                self.assertEqual(_cpu_ops(program), cpu_ops)
+                method = Runtime.get().load_program(program.buffer).load_method(
+                    "forward"
+                )
+                for got, want in zip(method.execute([x]), model(x)):
+                    self.assertTrue(torch.allclose(got, want, atol=1e-6))
+
+
 if __name__ == "__main__":
     unittest.main()
