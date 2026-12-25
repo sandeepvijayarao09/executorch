@@ -1930,5 +1930,38 @@ class TestMLXPartitionerMutatedUserInput(unittest.TestCase):
                 method.execute([inputs[0], torch.tensor([-1]), inputs[2]])
 
 
+
+class TestMLXScatterAdd(unittest.TestCase):
+    class ScatterAdd(nn.Module):
+        def __init__(self, dim):
+            super().__init__()
+            self.dim = dim
+
+        def forward(self, x, index, src):
+            return x.scatter_add(self.dim, index, src)
+
+    def test_index_smaller_than_self_and_src(self):
+        # Eager reads only the leading index.size(d) entries of src on every
+        # dim and writes only that block of self on the other dims.
+        x = torch.arange(60.0).reshape(3, 4, 5)
+        src = torch.randn(4, 5, 6)
+        cases = (
+            (0, torch.tensor([[[0]], [[2]]])),
+            (1, torch.tensor([[[3, 0], [1, 1], [0, 3]]])),
+            (-1, torch.randint(0, 5, (2, 3, 4))),
+            (1, torch.randint(0, 4, (3, 2, 5))),
+        )
+        for dim, index in cases:
+            with self.subTest(dim=dim, index_shape=tuple(index.shape)):
+                model = self.ScatterAdd(dim)
+                program = _lower(model, (x, index, src))
+                self.assertEqual(_cpu_ops(program), set())
+                method = Runtime.get().load_program(program.buffer).load_method(
+                    "forward"
+                )
+                got = method.execute([x, index, src])[0]
+                self.assertTrue(torch.allclose(got, model(x, index, src)))
+
+
 if __name__ == "__main__":
     unittest.main()

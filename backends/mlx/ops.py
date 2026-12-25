@@ -2798,6 +2798,12 @@ def _scatter_add_handler(P: MLXProgramBuilder, n: Node) -> Slot:
     [-size, size - 1], so a negative index counts from the end. A 0-d index
     raises, even where eager accepts one. Otherwise, if the axis is empty, the
     runtime returns self unchanged.
+
+    mlx::scatter_add_axis broadcasts the index and src against self on the
+    other axes, while eager uses only the first index.size(d) entries of src
+    on every axis and of self on the other axes. So src is sliced to the index
+    shape, and the add goes into the leading block of self that the index
+    covers, which is then written back.
     """
     args = P.args(n)
     require_args(args, 4, 4, "aten.scatter_add")
@@ -2807,16 +2813,71 @@ def _scatter_add_handler(P: MLXProgramBuilder, n: Node) -> Slot:
     if dtype.itemsize == 8:
         raise NotImplementedError(f"aten.scatter_add on {dtype} is not supported")
     x, dim, indices, src = args
+    x_shape, index_shape, src_shape = (
+        n.args[i].meta["val"].shape for i in (0, 2, 3)
+    )
+    if not (len(x_shape) == len(index_shape) == len(src_shape)):
+        raise NotImplementedError(
+            "aten.scatter_add with self, index and src of different ranks is not "
+            "supported"
+        )
+    axis = dim % len(x_shape) if len(x_shape) else 0
+
+    def leading_block(t: Slot, d: int, size) -> Slot:
+        if not isinstance(size, int):
+            raise NotImplementedError(
+                f"aten.scatter_add: index size {size} on dim {d} may differ from "
+                "self or src"
+            )
+        _, block = P.make_tmp_slot()
+        P.emit(
+            SliceNode(
+                x=P.slot_to_tid(t),
+                out=P.slot_to_tid(block),
+                axis=IntOrVid.from_literal(d),
+                start=IntOrVid.from_literal(0),
+                stop=IntOrVid.from_literal(size),
+            )
+        )
+        return block
+
+    for d, (src_size, index_size) in enumerate(zip(src_shape, index_shape)):
+        if not statically_known_true(src_size == index_size):
+            src = leading_block(src, d, index_size)
+
+    # Outermost first: (dim, the tensor that dim was sliced from).
+    blocks: List[Tuple[int, Slot]] = []
+    target = x
+    for d, (x_size, index_size) in enumerate(zip(x_shape, index_shape)):
+        if d == axis or statically_known_true(x_size == index_size):
+            continue
+        blocks.append((d, target))
+        target = leading_block(target, d, index_size)
+
     out = P.make_or_get_slot(n)
+    added = out if not blocks else P.make_tmp_slot()[1]
     P.emit(
         ScatterAddNode(
-            x=P.slot_to_tid(x),
+            x=P.slot_to_tid(target),
             indices=P.slot_to_tid(indices),
             updates=P.slot_to_tid(src),
-            out=P.slot_to_tid(out),
+            out=P.slot_to_tid(added),
             axis=dim,
         )
     )
+    for i, (d, outer) in reversed(list(enumerate(blocks))):
+        written = out if i == 0 else P.make_tmp_slot()[1]
+        P.emit(
+            SliceUpdateNode(
+                dst=P.slot_to_tid(outer),
+                update=P.slot_to_tid(added),
+                out=P.slot_to_tid(written),
+                axis=IntOrVid.from_literal(d),
+                start=IntOrVid.from_literal(0),
+                stop=IntOrVid.from_literal(index_shape[d]),
+            )
+        )
+        added = written
     return out
 
 
