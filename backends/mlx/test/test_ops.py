@@ -2055,6 +2055,8 @@ class RMSNormModel(nn.Module):
         self.eps = eps
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.eps is None:
+            return torch.nn.functional.rms_norm(x, (self.hidden_dim,), self.weight)
         return torch.nn.functional.rms_norm(
             x, (self.hidden_dim,), self.weight, self.eps
         )
@@ -2073,26 +2075,30 @@ class RMSNormTest(OpTestCase):
         hidden_dim: int = 64,
         batch_size: int = 2,
         seq_len: int = 16,
-        eps: float = 1e-5,
+        eps: Optional[float] = 1e-5,
+        scale: float = 1.0,
     ):
         self.hidden_dim = hidden_dim
         self.batch_size = batch_size
         self.seq_len = seq_len
         self.eps = eps
-        self.name = "aten_rms_norm"
+        self.scale = scale
+        self.name = "aten_rms_norm" if eps is not None else "aten_rms_norm_default_eps"
 
     @classmethod
     def get_test_configs(cls) -> List["RMSNormTest"]:
         return [
             cls(),
             cls(hidden_dim=128, eps=1e-6),
+            # Small inputs, where 1e-5 instead of float32's epsilon shows.
+            cls(eps=None, scale=1e-3),
         ]
 
     def create_model(self) -> nn.Module:
         return RMSNormModel(self.hidden_dim, self.eps)
 
     def create_inputs(self) -> Tuple[torch.Tensor, ...]:
-        x = torch.randn(self.batch_size, self.seq_len, self.hidden_dim)
+        x = torch.randn(self.batch_size, self.seq_len, self.hidden_dim) * self.scale
         return (x,)
 
 

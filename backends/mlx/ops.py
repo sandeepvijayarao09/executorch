@@ -3537,7 +3537,11 @@ def _aten_rms_norm_handler(P: MLXProgramBuilder, n: Node) -> Slot:
             "RMSNorm is only supported when normalizing over the last dimension"
         )
     w = args[2] if len(args) > 2 else None
-    eps = args[3] if len(args) > 3 else 1e-5
+    eps = args[3] if len(args) > 3 else None
+    if eps is None:
+        # Eager takes the epsilon of the dtype it computes in.
+        dtype = n.args[0].meta["val"].dtype
+        eps = torch.finfo(torch.promote_types(dtype, torch.float32)).eps
     out = P.make_or_get_slot(n)
     P.emit(
         RMSNormNode(
